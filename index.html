@@ -48,10 +48,10 @@
 
   <div class="card" style="margin-bottom:12px;">
     <div class="row" style="margin-bottom:0; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));">
-      <input id="apiUrl" placeholder="Apps Script Web App URL" />
-      <input id="apiKey" type="password" placeholder="API Key" />
+      <input id="apiUrl" placeholder="Apps Script Web App URL" value="https://script.google.com/macros/s/AKfycbzozUlzn7wzAi3vv5tV8jRcetVt5ObMaV0-pwwBIFGwrzodreaq7Qw63vM2w60Ws6Ld/exec" />
+      <input id="apiKey" type="password" placeholder="API Key" value="WMS_ANDREAS_9K4P7X2M" />
       <input id="operator" placeholder="User" value="Andreas" />
-      <select id="role"><option value="Owner">Owner</option><option value="Operator">Operator</option></select>
+      <select id="role"><option value="Owner" selected>Owner</option><option value="Operator">Operator</option></select>
       <button onclick="saveConfig()">Simpan & Muat</button>
     </div>
   </div>
@@ -173,11 +173,13 @@
 
 <script>
 const CFG_KEY = 'wms_andreas_pro_v1';
+const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbzozUlzn7wzAi3vv5tV8jRcetVt5ObMaV0-pwwBIFGwrzodreaq7Qw63vM2w60Ws6Ld/exec';
+const DEFAULT_KEY = 'WMS_ANDREAS_9K4P7X2M';
 let scanner = null, lastScan = '', rackConfigs = [], busy = false;
 
 const saved = JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
-if (saved.apiUrl) apiUrl.value = saved.apiUrl;
-if (saved.apiKey) apiKey.value = saved.apiKey;
+apiUrl.value = saved.apiUrl || DEFAULT_URL;
+apiKey.value = saved.apiKey || DEFAULT_KEY;
 if (saved.operator) operator.value = saved.operator;
 if (saved.role) role.value = saved.role;
 recvDate.value = new Date().toISOString().slice(0, 10);
@@ -452,7 +454,7 @@ async function stopScan() {
   if (scanner && scanner.isScanning) { await scanner.stop(); reader.style.display = 'none'; }
 }
 
-if (saved.apiUrl && saved.apiKey) loadData();
+loadData();
 </script>
 </body>
 </html>
