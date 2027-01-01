@@ -19,8 +19,9 @@
     button { background:#0f172a; color:#fff; font-weight:700; cursor:pointer; border:none; }
     button.sec { background:#475569; }
     button.ok { background:#15803d; }
+    button:disabled { opacity:0.6; cursor:not-allowed; }
     .scan-box { border:2px dashed #0f172a; border-radius:12px; padding:10px; background:#f8fafc; margin-bottom:8px; }
-    .status { font-size:12.5px; padding:8px 10px; border-radius:8px; background:#e2e8f0; margin-top:6px; min-height:20px; }
+    .status { font-size:12.5px; padding:8px 10px; border-radius:8px; background:#e2e8f0; margin-top:6px; min-height:20px; word-break:break-word; }
     .status.ok { background:#dcfce7; color:#166534; }
     .status.err { background:#fee2e2; color:#b91c1c; }
     table { width:100%; border-collapse:collapse; font-size:12.5px; }
@@ -175,7 +176,7 @@
 const CFG_KEY = 'wms_andreas_pro_v1';
 const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbzozUlzn7wzAi3vv5tV8jRcetVt5ObMaV0-pwwBIFGwrzodreaq7Qw63vM2w60Ws6Ld/exec';
 const DEFAULT_KEY = 'WMS_ANDREAS_9K4P7X2M';
-let scanner = null, lastScan = '', rackConfigs = [], busy = false;
+let scanner = null, lastScan = '', rackConfigs = [], busy = false, startingCam = false;
 
 const saved = JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
 apiUrl.value = saved.apiUrl || DEFAULT_URL;
@@ -184,8 +185,14 @@ if (saved.operator) operator.value = saved.operator;
 if (saved.role) role.value = saved.role;
 recvDate.value = new Date().toISOString().slice(0, 10);
 
+function errText(e, fallback = 'Terjadi kesalahan') {
+  if (!e) return fallback;
+  if (typeof e === 'string') return e;
+  return e.message || e.name || e.error || fallback;
+}
+
 function setStatus(msg, type = '') {
-  statusBox.textContent = msg;
+  statusBox.textContent = String(msg || '');
   statusBox.className = 'status' + (type ? ' ' + type : '');
 }
 
@@ -318,7 +325,7 @@ async function loadData() {
     const { u, k } = cfg();
     const res = await fetch(`${u}?api_key=${encodeURIComponent(k)}`);
     const data = await res.json();
-    if (!data.ok) return setStatus(data.error, 'err');
+    if (!data.ok) return setStatus(errText(data, 'Gagal memuat data'), 'err');
 
     populateRackDropdowns(data.locations || []);
     const items = data.items || [];
@@ -356,7 +363,7 @@ async function loadData() {
       </tr>
     `).join('');
     setStatus('Data tersinkron dengan WMS Andreas DB.', 'ok');
-  } catch (e) { setStatus(e.message, 'err'); }
+  } catch (e) { setStatus('Gagal muat data: ' + errText(e, 'Failed to fetch'), 'err'); }
 }
 
 async function postApi(payload) {
@@ -367,7 +374,7 @@ async function postApi(payload) {
     body: JSON.stringify({ ...payload, api_key: k })
   });
   const data = await res.json();
-  if (!data.ok) throw new Error(data.error);
+  if (!data.ok) throw new Error(errText(data, 'Permintaan gagal'));
   return data;
 }
 
@@ -384,7 +391,7 @@ async function addItem() {
     itemSku.value = ''; itemName.value = '';
     setStatus('Master item tersimpan.', 'ok');
     loadData();
-  } catch (e) { setStatus(e.message, 'err'); }
+  } catch (e) { setStatus('Gagal simpan item: ' + errText(e), 'err'); }
 }
 
 async function submitTx(method) {
@@ -412,7 +419,7 @@ async function submitTx(method) {
     await loadData();
     txSku.focus();
   } catch (e) {
-    setStatus('GAGAL: ' + e.message, 'err');
+    setStatus('GAGAL: ' + errText(e), 'err');
   } finally {
     busy = false;
     btnSubmit.disabled = false;
@@ -420,9 +427,15 @@ async function submitTx(method) {
 }
 
 async function startScan() {
+  if (startingCam) return;
+  startingCam = true;
   reader.style.display = 'block';
   if (!scanner) scanner = new Html5Qrcode('reader');
   try {
+    if (scanner.isScanning) {
+      setStatus('Kamera sudah aktif.', 'ok');
+      return;
+    }
     await scanner.start(
       { facingMode: 'environment' },
       { fps: 12, qrbox: { width: 250, height: 140 } },
@@ -447,11 +460,21 @@ async function startScan() {
         }
       }
     );
-  } catch (e) { setStatus('Gagal buka kamera: ' + e.message, 'err'); }
+    setStatus('Kamera aktif. Arahkan ke QR/Barcode.', 'ok');
+  } catch (e) {
+    setStatus('Gagal buka kamera: ' + errText(e, 'Izin/akses kamera ditolak atau sedang dipakai.'), 'err');
+  } finally {
+    startingCam = false;
+  }
 }
 
 async function stopScan() {
-  if (scanner && scanner.isScanning) { await scanner.stop(); reader.style.display = 'none'; }
+  try {
+    if (scanner && scanner.isScanning) {
+      await scanner.stop();
+    }
+  } catch (_) {}
+  reader.style.display = 'none';
 }
 
 loadData();
