@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>WMS Andreas Pro — Scan & Manual (FIFO/FEFO)</title>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 1320px; margin: 14px auto; padding: 0 14px; background:#f1f5f9; color:#0f172a; }
+    .top { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px; }
+    .pill { background:#0f172a; color:#fff; padding:4px 10px; border-radius:999px; font-size:12px; font-weight:700; }
+    .kpis { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-bottom:12px; }
+    .kpi { background:#fff; border-radius:12px; padding:12px; border:1px solid #e2e8f0; }
+    .kpi b { font-size:20px; display:block; margin-top:4px; }
+    .row { display:grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap:12px; margin-bottom:12px; }
+    .row-3 { display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; }
+    .card { background:#fff; border:1px solid #e2e8f0; border-radius:12px; padding:15px; }
+    input, select, button { width:100%; padding:9px 10px; margin:4px 0; border-radius:8px; border:1px solid #cbd5e1; box-sizing:border-box; font-size:14px; }
+    button { background:#0f172a; color:#fff; font-weight:700; cursor:pointer; border:none; }
+    button.sec { background:#475569; }
+    button.ok { background:#15803d; }
+    .scan-box { border:2px dashed #0f172a; border-radius:12px; padding:10px; background:#f8fafc; margin-bottom:8px; }
+    .status { font-size:12.5px; padding:8px 10px; border-radius:8px; background:#e2e8f0; margin-top:6px; min-height:20px; }
+    .status.ok { background:#dcfce7; color:#166534; }
+    .status.err { background:#fee2e2; color:#b91c1c; }
+    table { width:100%; border-collapse:collapse; font-size:12.5px; }
+    th, td { border-bottom:1px solid #e2e8f0; padding:7px; text-align:left; }
+    .tag { padding:2px 7px; border-radius:999px; font-size:11px; font-weight:700; }
+    .warn { background:#fef3c7; color:#92400e; }
+    .exp { background:#fee2e2; color:#b91c1c; }
+    .ok-tag { background:#dcfce7; color:#166534; }
+    #reader { width:100%; max-width:360px; margin:6px auto; display:none; }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <h2 style="margin:0;">WMS Andreas Pro — Scan Kamera & Manual</h2>
+    <span class="pill" id="modeBadge">MODE: SCAN + QTY</span>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><span>SKU FG</span><b id="kFg">0</b></div>
+    <div class="kpi"><span>SKU PM</span><b id="kPm">0</b></div>
+    <div class="kpi"><span>SKU RM</span><b id="kRm">0</b></div>
+    <div class="kpi"><span>Total NG (WH)</span><b id="kNg" style="color:#b91c1c;">0</b></div>
+    <div class="kpi"><span>Near Exp (≤30d)</span><b id="kNear" style="color:#b45309;">0</b></div>
+  </div>
+
+  <div class="card" style="margin-bottom:12px;">
+    <div class="row" style="margin-bottom:0; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));">
+      <input id="apiUrl" placeholder="Apps Script Web App URL" />
+      <input id="apiKey" type="password" placeholder="API Key" />
+      <input id="operator" placeholder="User" value="Andreas" />
+      <select id="role"><option value="Owner">Owner</option><option value="Operator">Operator</option></select>
+      <button onclick="saveConfig()">Simpan & Muat</button>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="card">
+      <h3>1. Transaksi Cepat (Scan Kamera / Gun Scanner / Manual)</h3>
+
+      <div class="scan-box">
+        <div class="row-3" style="grid-template-columns:1fr 1fr 1fr; margin-bottom:4px;">
+          <button type="button" class="ok" onclick="startScan()">Scan Kamera</button>
+          <button type="button" class="sec" onclick="stopScan()">Stop Kamera</button>
+          <button type="button" class="sec" onclick="clearTx()">Reset Form</button>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:12px; font-size:12.5px; margin-top:4px;">
+          <label style="display:flex; gap:5px; align-items:center;"><input type="checkbox" id="autoSubmit" style="width:auto;" /> Auto-submit saat scan</label>
+          <label style="display:flex; gap:5px; align-items:center;"><input type="checkbox" id="soundOn" checked style="width:auto;" /> Beep & getar</label>
+          <label style="display:flex; gap:5px; align-items:center;"><input type="checkbox" id="keepCamera" checked style="width:auto;" /> Kamera tetap nyala</label>
+        </div>
+        <div id="reader"></div>
+      </div>
+
+      <select id="flow" onchange="toggleFields()">
+        <option value="SUPPLY_PROD">(-) SUPPLY_PROD — Potong RM/PM (FIFO/FEFO)</option>
+        <option value="SHIPPING">(-) SHIPPING — Potong FG Kirim (FIFO/FEFO)</option>
+        <option value="INCOMING">(+) INCOMING — Masuk RM/PM (PO + Batch)</option>
+        <option value="PROD_FG">(+) PROD_FG — Masuk FG Produksi (Batch)</option>
+        <option value="NG_IN">(NG) NG_IN — Pindah ke Karantina NG</option>
+        <option value="NG_OUT">(-) NG_OUT — Keluar NG (Retur/Scrap)</option>
+      </select>
+
+      <input id="txSku" list="skuList" placeholder="Scan QR/Barcode atau ketik SKU lalu Enter" onkeydown="on
