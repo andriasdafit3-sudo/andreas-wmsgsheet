@@ -83,4 +83,376 @@
         <option value="NG_OUT">(-) NG_OUT — Keluar NG (Retur/Scrap)</option>
       </select>
 
-      <input id="txSku" list="skuList" placeholder="Scan QR/Barcode atau ketik SKU lalu Enter" onkeydown="on
+      <input id="txSku" list="skuList" placeholder="Scan QR/Barcode atau ketik SKU lalu Enter" onkeydown="onSkuKey(event)" />
+      <datalist id="skuList"></datalist>
+
+      <div class="row-3" style="grid-template-columns: 1fr 1fr auto; align-items:center;">
+        <input id="txQty" type="number" min="0.01" step="any" placeholder="Qty" value="1" onkeydown="onQtyKey(event)" />
+        <button type="button" class="sec" onclick="stepQty(-1)">-1</button>
+        <button type="button" class="sec" onclick="stepQty(1)">+1</button>
+      </div>
+
+      <div id="batchMeta" class="row" style="grid-template-columns:1fr 1fr; gap:8px; margin-bottom:0; display:none;">
+        <input id="batchId" placeholder="Batch ID (kosong=auto)" />
+        <input id="poNo" placeholder="No. PO" />
+        <input id="recvDate" type="date" />
+        <input id="expDate" type="date" />
+      </div>
+
+      <div id="txRackWrap" style="margin-top:4px; display:none;">
+        <div style="font-size:12px; color:#475569;">Lokasi Rak Opsional (Rak → Lantai → Slot)</div>
+        <div class="row-3">
+          <select id="txRack" onchange="syncFloorSlot('txRack','txFloor','txSlot')"><option value="">Rak (Opsional)</option></select>
+          <select id="txFloor" onchange="syncSlotOnly('txRack','txFloor','txSlot')"><option value="">Lantai</option></select>
+          <select id="txSlot"><option value="">Slot</option></select>
+        </div>
+      </div>
+
+      <details style="margin-top:6px;">
+        <summary style="cursor:pointer; font-size:13px; color:#334155;">Detail Opsional (Ref / Alasan NG / Catatan / Batch Khusus)</summary>
+        <input id="txBatchOverride" placeholder="Batch ID spesifik (opsional untuk potong/NG)" />
+        <input id="txRef" placeholder="No. Ref (SJ / WO / DO)" />
+        <input id="txReason" placeholder="Alasan NG / Retur / Scrap" />
+        <input id="txNote" placeholder="Catatan" />
+      </details>
+
+      <button id="btnSubmit" class="ok" onclick="submitTx('MANUAL')">Proses Mutasi (Enter)</button>
+      <div id="statusBox" class="status">Siap scan atau input manual.</div>
+    </div>
+
+    <div class="card">
+      <h3>2. Master Item (FIFO / FEFO)</h3>
+      <select id="itemCat">
+        <option value="FG">Finish Goods (FG)</option>
+        <option value="PM">Packaging Material (PM)</option>
+        <option value="RM">Raw Material (RM)</option>
+      </select>
+      <select id="itemStrategy">
+        <option value="FEFO">FEFO (Expired Terdekat)</option>
+        <option value="FIFO">FIFO (Masuk Terlama)</option>
+      </select>
+      <input id="itemSku" placeholder="SKU (cth: FG-01 / PM-01 / RM-01)" />
+      <input id="itemName" placeholder="Nama Material / Produk" />
+      <input id="itemUnit" placeholder="Unit (KG, PCS, BOX, ROLL)" value="PCS" />
+
+      <div style="font-size:12px; color:#475569;">Lokasi Rak Default Opsional (Rak → Lantai → Slot)</div>
+      <div class="row-3">
+        <select id="itemRack" onchange="syncFloorSlot('itemRack','itemFloor','itemSlot')"><option value="">Rak (Opsional)</option></select>
+        <select id="itemFloor" onchange="syncSlotOnly('itemRack','itemFloor','itemSlot')"><option value="">Lantai</option></select>
+        <select id="itemSlot"><option value="">Slot</option></select>
+      </div>
+
+      <input id="itemMin" type="number" placeholder="Min Stock" value="10" />
+      <button onclick="addItem()">Simpan Master Item</button>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:12px;">
+    <h3>Stok per Batch (FEFO / FIFO)</h3>
+    <table>
+      <thead><tr><th>Batch</th><th>SKU</th><th>PO</th><th>Rak/Slot</th><th>Masuk</th><th>Exp</th><th>Good</th><th>NG</th><th>Status</th></tr></thead>
+      <tbody id="batchBody"></tbody>
+    </table>
+  </div>
+
+  <div class="card" style="margin-bottom:12px;">
+    <h3>Rekap Master SKU</h3>
+    <table>
+      <thead><tr><th>SKU</th><th>Nama</th><th>Kat</th><th>Rak/Slot</th><th>Strategi</th><th>Good</th><th>NG</th><th>Min</th></tr></thead>
+      <tbody id="itemBody"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h3>Riwayat Mutasi</h3>
+    <table>
+      <thead><tr><th>Waktu</th><th>Flow</th><th>SKU</th><th>Batch</th><th>PO</th><th>Exp</th><th>Qty</th><th>Good</th><th>NG</th><th>Mode</th></tr></thead>
+      <tbody id="movBody"></tbody>
+    </table>
+  </div>
+
+<script>
+const CFG_KEY = 'wms_andreas_pro_v1';
+let scanner = null, lastScan = '', rackConfigs = [], busy = false;
+
+const saved = JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
+if (saved.apiUrl) apiUrl.value = saved.apiUrl;
+if (saved.apiKey) apiKey.value = saved.apiKey;
+if (saved.operator) operator.value = saved.operator;
+if (saved.role) role.value = saved.role;
+recvDate.value = new Date().toISOString().slice(0, 10);
+
+function setStatus(msg, type = '') {
+  statusBox.textContent = msg;
+  statusBox.className = 'status' + (type ? ' ' + type : '');
+}
+
+function beep() {
+  if (!soundOn.checked) return;
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    osc.type = 'sine'; osc.frequency.value = 880;
+    osc.connect(ctx.destination); osc.start();
+    setTimeout(() => { osc.stop(); ctx.close(); }, 110);
+  } catch (_) {}
+  if (navigator.vibrate) navigator.vibrate(80);
+}
+
+function saveConfig() {
+  localStorage.setItem(CFG_KEY, JSON.stringify({
+    apiUrl: apiUrl.value.trim(), apiKey: apiKey.value.trim(),
+    operator: operator.value.trim() || 'Andreas', role: role.value
+  }));
+  loadData();
+}
+
+function cfg() {
+  const u = apiUrl.value.trim(), k = apiKey.value.trim();
+  if (!u || !k) throw new Error('Isi Web App URL & API Key dulu.');
+  return { u, k, op: `${operator.value.trim() || 'Andreas'} (${role.value})` };
+}
+
+function stepQty(delta) {
+  const next = Math.max(0.01, (Number(txQty.value) || 0) + delta);
+  txQty.value = Number(next.toFixed(2));
+}
+
+function clearTx() {
+  txSku.value = ''; batchId.value = ''; txBatchOverride.value = '';
+  poNo.value = ''; txRef.value = ''; txReason.value = ''; txNote.value = '';
+  txSku.focus();
+  setStatus('Form direset. Siap scan berikutnya.');
+}
+
+function onSkuKey(e) {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if (autoSubmit.checked) submitTx('SCAN');
+    else { txQty.focus(); txQty.select(); }
+  }
+}
+
+function onQtyKey(e) {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    submitTx('MANUAL');
+  }
+}
+
+function populateRackDropdowns(locations) {
+  rackConfigs = (locations || []).map(l => ({
+    prefix: String(l.prefix || '').trim(),
+    startNum: Number(l.start_num || 1),
+    endNum: Number(l.end_num || 1),
+    sep: String(l.separator ?? '.'),
+    zone: String(l.zone || '').trim(),
+    category: String(l.category || '').trim(),
+    levels: Math.max(1, Number(l.levels || 1)),
+    slotsPerLevel: Math.max(1, Number(l.slots_per_level || l.end_num || 1))
+  }));
+  const opts = ['<option value="">Rak (Opsional)</option>']
+    .concat(rackConfigs.map((r, idx) => `<option value="${idx}">${r.prefix} — ${r.category} (L${r.levels}×S${r.slotsPerLevel})</option>`));
+  itemRack.innerHTML = opts.join('');
+  txRack.innerHTML = opts.join('');
+  syncFloorSlot('itemRack', 'itemFloor', 'itemSlot');
+  syncFloorSlot('txRack', 'txFloor', 'txSlot');
+}
+
+function syncFloorSlot(rackId, floorId, slotId) {
+  const idx = document.getElementById(rackId).value;
+  const floorSel = document.getElementById(floorId);
+  const slotSel = document.getElementById(slotId);
+  if (idx === '') { floorSel.innerHTML = '<option value="">Lantai</option>'; slotSel.innerHTML = '<option value="">Slot</option>'; return; }
+  const r = rackConfigs[Number(idx)];
+  const floors = ['<option value="">Semua/Kosong</option>'];
+  for (let l = 1; l <= r.levels; l++) floors.push(`<option value="${l}">L${l}</option>`);
+  floorSel.innerHTML = floors.join('');
+  syncSlotOnly(rackId, floorId, slotId);
+}
+
+function syncSlotOnly(rackId, floorId, slotId) {
+  const idx = document.getElementById(rackId).value;
+  const slotSel = document.getElementById(slotId);
+  if (idx === '') { slotSel.innerHTML = '<option value="">Slot</option>'; return; }
+  const r = rackConfigs[Number(idx)];
+  const start = r.zone === 'NG' ? r.startNum : 1;
+  const end = r.zone === 'NG' ? r.endNum : r.slotsPerLevel;
+  const slots = ['<option value="">Kosong</option>'];
+  for (let s = start; s <= end; s++) slots.push(`<option value="${s}">Slot ${s}</option>`);
+  slotSel.innerHTML = slots.join('');
+}
+
+function buildLocationCode(rackId, floorId, slotId) {
+  const idx = document.getElementById(rackId).value;
+  if (idx === '') return '';
+  const r = rackConfigs[Number(idx)];
+  const floor = document.getElementById(floorId).value;
+  const slot = document.getElementById(slotId).value;
+  if (r.zone === 'NG') return slot ? `${r.prefix}${r.sep}${slot}` : r.prefix;
+  if (floor && slot) return `${r.prefix}.L${floor}.${slot}`;
+  if (floor) return `${r.prefix}.L${floor}`;
+  return r.prefix;
+}
+
+function toggleFields() {
+  const showBatch = (flow.value === 'INCOMING' || flow.value === 'PROD_FG');
+  batchMeta.style.display = showBatch ? 'grid' : 'none';
+  txRackWrap.style.display = showBatch ? 'block' : 'none';
+  const f = flow.value;
+  modeBadge.textContent = (f === 'SUPPLY_PROD' || f === 'SHIPPING' || f === 'NG_OUT') ? 'MODE: POTONG STOK (-)' : (f === 'NG_IN' ? 'MODE: KARANTINA NG' : 'MODE: TAMBAH STOK (+)');
+}
+
+function expStatus(expStr) {
+  if (!expStr || expStr === '9999-12-31') return '<span class="tag ok-tag">NO EXP</span>';
+  const d = (new Date(expStr) - new Date()) / 86400000;
+  if (d < 0) return '<span class="tag exp">EXPIRED</span>';
+  if (d <= 30) return `<span class="tag warn">≤ ${Math.ceil(d)}d</span>`;
+  return '<span class="tag ok-tag">OK</span>';
+}
+
+async function loadData() {
+  try {
+    const { u, k } = cfg();
+    const res = await fetch(`${u}?api_key=${encodeURIComponent(k)}`);
+    const data = await res.json();
+    if (!data.ok) return setStatus(data.error, 'err');
+
+    populateRackDropdowns(data.locations || []);
+    const items = data.items || [];
+    const batches = (data.batches || []).filter(b => b.qty_good > 0 || b.qty_ng > 0);
+    const movs = data.movements || [];
+
+    skuList.innerHTML = items.map(i => `<option value="${i.sku}">${i.name} (${i.category} - ${i.strategy})</option>`).join('');
+    kFg.textContent = items.filter(i => i.category === 'FG').length;
+    kPm.textContent = items.filter(i => i.category === 'PM').length;
+    kRm.textContent = items.filter(i => i.category === 'RM').length;
+    kNg.textContent = items.reduce((s, i) => s + Number(i.ng_stock || 0), 0);
+    kNear.textContent = batches.filter(b => b.expiry_date && b.expiry_date !== '9999-12-31' && ((new Date(b.expiry_date) - new Date()) / 86400000) <= 30).length;
+
+    batches.sort((a, b) => String(a.expiry_date || '9999-12-31').localeCompare(String(b.expiry_date || '9999-12-31')));
+    batchBody.innerHTML = batches.map(b => `
+      <tr>
+        <td><b>${b.batch_id}</b></td><td>${b.sku}</td><td>${b.po_no || '-'}</td><td>${b.location_code || '-'}</td>
+        <td>${b.received_date || '-'}</td><td>${b.expiry_date === '9999-12-31' ? '-' : b.expiry_date}</td>
+        <td><b>${b.qty_good}</b></td><td style="color:#b91c1c;">${b.qty_ng}</td><td>${expStatus(b.expiry_date)}</td>
+      </tr>
+    `).join('');
+
+    itemBody.innerHTML = items.map(i => `
+      <tr>
+        <td><b>${i.sku}</b></td><td>${i.name}</td><td>${i.category}</td><td>${i.location_code || '-'}</td><td>${i.strategy}</td>
+        <td><b>${i.current_stock}</b> ${i.unit}</td><td style="color:#b91c1c;">${i.ng_stock}</td><td>${i.min_stock}</td>
+      </tr>
+    `).join('');
+
+    movBody.innerHTML = movs.map(m => `
+      <tr>
+        <td>${new Date(m.timestamp).toLocaleString('id-ID')}</td><td><b>${m.flow}</b></td><td>${m.sku}</td>
+        <td>${m.batch_id || '-'}</td><td>${m.po_no || '-'}</td><td>${m.expiry_date === '9999-12-31' ? '-' : (m.expiry_date || '-')}</td>
+        <td>${m.qty}</td><td>${m.before_stock}→<b>${m.after_stock}</b></td><td>${m.before_ng}→${m.after_ng}</td><td>${m.method || 'MANUAL'}</td>
+      </tr>
+    `).join('');
+    setStatus('Data tersinkron dengan WMS Andreas DB.', 'ok');
+  } catch (e) { setStatus(e.message, 'err'); }
+}
+
+async function postApi(payload) {
+  const { u, k } = cfg();
+  const res = await fetch(u, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ ...payload, api_key: k })
+  });
+  const data = await res.json();
+  if (!data.ok) throw new Error(data.error);
+  return data;
+}
+
+async function addItem() {
+  try {
+    await postApi({
+      action: 'add_item',
+      category: itemCat.value, strategy: itemStrategy.value,
+      sku: itemSku.value.trim(), name: itemName.value.trim(),
+      unit: itemUnit.value.trim(),
+      location_code: buildLocationCode('itemRack', 'itemFloor', 'itemSlot'),
+      min_stock: Number(itemMin.value || 0)
+    });
+    itemSku.value = ''; itemName.value = '';
+    setStatus('Master item tersimpan.', 'ok');
+    loadData();
+  } catch (e) { setStatus(e.message, 'err'); }
+}
+
+async function submitTx(method) {
+  if (busy) return;
+  busy = true;
+  btnSubmit.disabled = true;
+  try {
+    const { op } = cfg();
+    const isIncoming = (flow.value === 'INCOMING' || flow.value === 'PROD_FG');
+    const batchChosen = isIncoming ? batchId.value.trim() : txBatchOverride.value.trim();
+    const res = await postApi({
+      action: 'movement',
+      flow: flow.value, sku: txSku.value.trim(), qty: Number(txQty.value),
+      batch_id: batchChosen, po_no: poNo.value.trim(),
+      received_date: recvDate.value, expiry_date: expDate.value || '9999-12-31',
+      location_code: buildLocationCode('txRack', 'txFloor', 'txSlot'),
+      ref_no: txRef.value.trim(), reason: txReason.value.trim(), note: txNote.value.trim(),
+      method, operator: op
+    });
+    beep();
+    const alloc = (res.allocations || []).map(a => `${a.batch_id}(${a.qty})`).join(', ');
+    setStatus(`OK [${method}] ${flow.value} ${txSku.value.toUpperCase()} | Good: ${res.beforeGood}→${res.afterGood} | NG: ${res.beforeNg}→${res.afterNg}${alloc ? ' | ' + alloc : ''}`, 'ok');
+    txSku.value = ''; txBatchOverride.value = '';
+    if (!keepCamera.checked) await stopScan();
+    await loadData();
+    txSku.focus();
+  } catch (e) {
+    setStatus('GAGAL: ' + e.message, 'err');
+  } finally {
+    busy = false;
+    btnSubmit.disabled = false;
+  }
+}
+
+async function startScan() {
+  reader.style.display = 'block';
+  if (!scanner) scanner = new Html5Qrcode('reader');
+  try {
+    await scanner.start(
+      { facingMode: 'environment' },
+      { fps: 12, qrbox: { width: 250, height: 140 } },
+      async (text) => {
+        const raw = String(text || '').trim().toUpperCase();
+        if (!raw || raw === lastScan || busy) return;
+        lastScan = raw;
+        setTimeout(() => { lastScan = ''; }, 2000);
+
+        const parts = raw.split('|');
+        txSku.value = parts[0].trim();
+        if (parts[1]) {
+          batchId.value = parts[1].trim();
+          txBatchOverride.value = parts[1].trim();
+        }
+        beep();
+        if (autoSubmit.checked) {
+          await submitTx('SCAN');
+        } else {
+          setStatus(`Terbaca: ${raw}. Isi/cek Qty lalu tekan Enter.`);
+          txQty.focus(); txQty.select();
+        }
+      }
+    );
+  } catch (e) { setStatus('Gagal buka kamera: ' + e.message, 'err'); }
+}
+
+async function stopScan() {
+  if (scanner && scanner.isScanning) { await scanner.stop(); reader.style.display = 'none'; }
+}
+
+if (saved.apiUrl && saved.apiKey) loadData();
+</script>
+</body>
+</html>
